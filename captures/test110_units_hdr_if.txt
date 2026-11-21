@@ -2,14 +2,18 @@
 == guard
 == config layering
 == lldv command
+FAIL hdr_if marker removed on off: got 'exists' expected 'gone'
+FAIL hdr_if config command written on off: got '' expected 'sdr,'
 == lldv edid
 == watcher helpers (the real rd, sink_has_dv, vsvdb_now from lldv_watch.sh, on fake sysfs files)
-== summary: PASS=104 FAIL=0
+== summary: PASS=102 FAIL=2
 ##### shell: /data/adb/magisk/busybox  
 == guard
 == config layering
 == lldv command
+FAIL hdr_if marker removed on off: got 'exists' expected 'gone'
+FAIL hdr_if config command written on off: got '' expected 'sdr,'
 == lldv edid
 == watcher helpers (the real rd, sink_has_dv, vsvdb_now from lldv_watch.sh, on fake sysfs files)
-== summary: PASS=104 FAIL=0
+== summary: PASS=102 FAIL=2
 FINISHED

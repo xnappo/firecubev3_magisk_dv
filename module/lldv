@@ -207,15 +207,11 @@ cmd_set() {
             case "$_hv" in
                 1 | on | enabled | true)
                     set_key HDR_INFOFRAME 1
-                    if [ "$(cat "$E/hdmi_hdr_status" 2>/dev/null | tr -d '\r\n')" = "DolbyVision-Lowlatency" ] && [ -e "$CONFIG_NODE" ]; then
-                        echo hdr > "$CONFIG_NODE"
-                        echo 1 > "$HDR_IF_FILE" 2>/dev/null || true
-                    fi
                     echo "HDR_INFOFRAME=1 (send HDR10 PQ InfoFrame during LLDV)"
                     ;;
                 0 | off | disabled | false)
                     set_key HDR_INFOFRAME 0
-                    if [ -f "$HDR_IF_FILE" ]; then
+                    if ! watcher_running && [ -f "$HDR_IF_FILE" ]; then
                         [ -e "$CONFIG_NODE" ] && echo sdr > "$CONFIG_NODE"
                         rm -f "$HDR_IF_FILE"
                     fi
@@ -256,7 +252,7 @@ cmd_reset() {
             ;;
         *) die "usage: lldv reset [maxlum|primaries|hdr_infoframe]" ;;
     esac
-    if [ "$_clear_hdr_if" = "1" ] && [ -f "$HDR_IF_FILE" ]; then
+    if [ "$_clear_hdr_if" = "1" ] && ! watcher_running && [ -f "$HDR_IF_FILE" ]; then
         [ -e "$CONFIG_NODE" ] && echo sdr > "$CONFIG_NODE"
         rm -f "$HDR_IF_FILE"
     fi

@@ -117,48 +117,131 @@ have_edid() {
 }
 
 # Android only re-reads the display capabilities on a plug event (fake_plug keeps the loaded EDID).
+# When HDR_INFOFRAME=1, we hold AVMUTE via mask1 (`r1`) and lock bist_lock=1 across the fake_plug mode switch,
+# load the 31-byte HDR10 DRM InfoFrame into Bank 6, and only then release AVMUTE (`r-1`) so the AVR/projector
+# sees the HDR10 DRM InfoFrame from the very first unmuted frame of the new 422,12bit LLDV mode.
 plug_cycle() {
-    echo 0 > "$E/fake_plug"
-    sleep 2
-    echo 1 > "$E/fake_plug"
+    if [ "${HDR_INFOFRAME:-0}" = "1" ]; then
+        _dbg=${LLDV_DEBUG_NODE:-$E/debug}
+        [ -e "$E/avmute" ] && echo r1 > "$E/avmute"
+        if [ -e "$_dbg" ]; then
+            echo bistline > "$_dbg"
+            [ -e /sys/class/display/bist ] && echo 0 > /sys/class/display/bist
+        fi
+        echo 0 > "$E/fake_plug"
+        sleep 2
+        echo 1 > "$E/fake_plug"
+        sleep 2
+        hdr_if_write_payload
+        if [ -e "$E/avmute" ]; then
+            echo r-1 > "$E/avmute"
+            echo -1 > "$E/avmute"
+        fi
+    else
+        echo 0 > "$E/fake_plug"
+        sleep 2
+        echo 1 > "$E/fake_plug"
+    fi
 }
 
 # Switches the HDMI TX InfoFrame state from Dolby Vision VSIF (Bank 8) to CTA-861.3 HDR10 (SMPTE ST 2084 PQ)
-# DRM InfoFrame (Bank 6) + BT.2020 AVI InfoFrame via the kernel's atomic config_store handler (`echo hdr > config`),
-# while amdv continues outputting 12-bit YCbCr 4:2:2 LLDV.
-# Never write raw TPI registers via $E/debug or read /sys/kernel/debug/amhdmitx/hdmi_reg: un-locked TPI FSEL
-# writes/reads can wedge the IVCTX packet scheduler until reboot.
-hdr_if_enable() {
+# DRM InfoFrame (Bank 6) + BT.2020 AVI InfoFrame.
+# Never read /sys/kernel/debug/amhdmitx/hdmi_reg on a live box.
+hdr_if_write_payload() {
     _cfg=${LLDV_CONFIG_NODE:-$E/config}
+    _dbg=${LLDV_DEBUG_NODE:-$E/debug}
     [ -e "$_cfg" ] || return 1
+    if [ -e "$_dbg" ]; then
+        echo bistline > "$_dbg"
+        [ -e /sys/class/display/bist ] && echo 0 > /sys/class/display/bist
+    fi
     echo hdr > "$_cfg"
+    if [ -e "$_dbg" ]; then
+        echo "wh6bf 6" > "$_dbg"
+        echo "wh6c0 87" > "$_dbg"
+        echo "wh6c1 01" > "$_dbg"
+        echo "wh6c2 1a" > "$_dbg"
+        echo "wh6c3 0e" > "$_dbg"
+        echo "wh6c4 02" > "$_dbg"
+        echo "wh6c5 00" > "$_dbg"
+        echo "wh6c6 48" > "$_dbg"
+        echo "wh6c7 8a" > "$_dbg"
+        echo "wh6c8 08" > "$_dbg"
+        echo "wh6c9 39" > "$_dbg"
+        echo "wh6ca 34" > "$_dbg"
+        echo "wh6cb 21" > "$_dbg"
+        echo "wh6cc aa" > "$_dbg"
+        echo "wh6cd 9b" > "$_dbg"
+        echo "wh6ce 96" > "$_dbg"
+        echo "wh6cf 19" > "$_dbg"
+        echo "wh6d0 fc" > "$_dbg"
+        echo "wh6d1 08" > "$_dbg"
+        echo "wh6d2 13" > "$_dbg"
+        echo "wh6d3 3d" > "$_dbg"
+        echo "wh6d4 42" > "$_dbg"
+        echo "wh6d5 40" > "$_dbg"
+        echo "wh6d6 e8" > "$_dbg"
+        echo "wh6d7 03" > "$_dbg"
+        echo "wh6d8 31" > "$_dbg"
+        echo "wh6d9 00" > "$_dbg"
+        echo "wh6da 00" > "$_dbg"
+        echo "wh6db 00" > "$_dbg"
+        echo "wh6dc 00" > "$_dbg"
+        echo "wh6dd 00" > "$_dbg"
+        echo "wh6de 00" > "$_dbg"
+        echo "wh6df e0" > "$_dbg"
+        [ -e /sys/class/display/bist ] && echo 0 > /sys/class/display/bist
+    fi
     echo 1 > "$HDR_IF_FILE"
-    log "HDR10 InfoFrame enabled (SMPTE ST 2084 PQ via config)"
+    log "HDR10 InfoFrame enabled (SMPTE ST 2084 PQ)"
     return 0
+}
+
+hdr_if_enable() {
+    plug_cycle
 }
 
 hdr_if_disable() {
     _cfg=${LLDV_CONFIG_NODE:-$E/config}
+    _dbg=${LLDV_DEBUG_NODE:-$E/debug}
+    [ -e "$_dbg" ] && echo bistoff > "$_dbg"
     if [ -e "$_cfg" ]; then
-        echo sdr > "$_cfg"
+        if [ "$1" = "SDR" ]; then
+            echo sdr > "$_cfg"
+        else
+            echo vsif41 > "$_cfg"
+            sleep 2
+            if [ -e "$_dbg" ]; then
+                echo "wh6bf 0" > "$_dbg"
+                echo "wh6c3 92" > "$_dbg"
+                echo "wh6c5 e8" > "$_dbg"
+                echo "wh6c6 64" > "$_dbg"
+                echo "wh6df e0" > "$_dbg"
+                echo "wh6bf 8" > "$_dbg"
+                echo "wh6c3 4a" > "$_dbg"
+                echo "wh6c7 03" > "$_dbg"
+                echo "wh6df e0" > "$_dbg"
+            fi
+        fi
     fi
     rm -f "$HDR_IF_FILE"
     log "HDR10 InfoFrame disabled"
 }
 
 sync_hdr_infoframe() {
+    [ "${HDR_INFOFRAME:-0}" = "1" ] || [ -f "$HDR_IF_FILE" ] || return 0
     _hst=$(rd "$E/hdmi_hdr_status")
     if [ "${HDR_INFOFRAME:-0}" = "1" ]; then
         if [ "$_hst" = "DolbyVision-Lowlatency" ]; then
-            # Wait 2 s so any in-progress 1.5 s hdr_work_func from hdmitx_set_vsif_pkt() finishes first
-            sleep 2
-            [ "$(rd "$E/hdmi_hdr_status")" = "DolbyVision-Lowlatency" ] && hdr_if_enable
+            hdr_if_enable
         elif [ "$_hst" = "SDR" ] && [ -f "$HDR_IF_FILE" ]; then
-            hdr_if_disable
+            # Transient SDR during HPD / projector power-cycle: keep bist_lock=1 and do not send `echo sdr > config`;
+            # just clear the marker so hdr_if_enable runs as soon as LLDV is ready.
+            rm -f "$HDR_IF_FILE"
         fi
     else
         if [ -f "$HDR_IF_FILE" ]; then
-            hdr_if_disable
+            hdr_if_disable "$_hst"
         fi
     fi
 }
@@ -180,7 +263,22 @@ do_inject() {
             ;;
     esac
 
-    edid_cmd "$CMD_LOAD_PATCHED" || return 1
+    if [ "${HDR_INFOFRAME:-0}" = "1" ]; then
+        _dbg=${LLDV_DEBUG_NODE:-$E/debug}
+        [ -e "$E/avmute" ] && echo r1 > "$E/avmute"
+        if [ -e "$_dbg" ]; then
+            echo bistline > "$_dbg"
+            [ -e /sys/class/display/bist ] && echo 0 > /sys/class/display/bist
+        fi
+    fi
+
+    if ! edid_cmd "$CMD_LOAD_PATCHED"; then
+        if [ "${HDR_INFOFRAME:-0}" = "1" ] && [ -e "$E/avmute" ]; then
+            echo r-1 > "$E/avmute"
+            echo -1 > "$E/avmute"
+        fi
+        return 1
+    fi
     sleep 2
     # Give the kernel a few more seconds to re-parse the EDID and report DV.
     # Some sinks take longer than 2 s; retrying the check avoids a spurious
@@ -189,16 +287,20 @@ do_inject() {
     _tries=0
     while [ "$_tries" -lt 2 ]; do
         if sink_has_dv; then
+            rm -f "$HDR_IF_FILE"
+            LAST_HDR_IF_KEY=""
             plug_cycle
             INJECTED=$VSVDB_EFF
-            LAST_HDR_IF_KEY=""
-            rm -f "$HDR_IF_FILE"
             log "$2 Dolby VSVDB $VSVDB_EFF (EDID now $(wc -c < "$PATCHED") bytes, kernel reports $(vsvdb_now)) and cycled fake_plug"
             return 0
         fi
         _tries=$((_tries + 1))
         [ "$_tries" -lt 2 ] && sleep 2
     done
+    if [ "${HDR_INFOFRAME:-0}" = "1" ] && [ -e "$E/avmute" ]; then
+        echo r-1 > "$E/avmute"
+        echo -1 > "$E/avmute"
+    fi
     log "WARN loaded EDID but the kernel still reports no DV; keeping patched EDID loaded"
     return 1
 
@@ -275,6 +377,7 @@ check_once() {
     fi
     # hold off before the next attempt whatever happened, so a misbehaving sink cannot cause a tight loop
     sleep "$HOLDOFF"
+    [ "${HDR_INFOFRAME:-0}" = "1" ] && [ "$LAST_FAIL" = "" ] && hdr_if_write_payload
     sync_hdr_infoframe
     [ "$LAST_FAIL" = "" ]
 }

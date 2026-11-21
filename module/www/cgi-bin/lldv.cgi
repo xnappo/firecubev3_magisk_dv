@@ -86,7 +86,7 @@ HTML
         printf '<option value="%s"%s>%s cd/m2</option>' "$_m" "$(selected "$_m" "$_cur_m")" "$_m"
     done
     printf '</select>\n'
-    printf '<label for="hdr_infoframe">HDR10 InfoFrame (force display HDR EOTF)</label><select id="hdr_infoframe" name="hdr_infoframe">'
+    printf '<label for="hdr_infoframe">HDR10 InfoFrame (force display HDR EOTF &mdash; experimental)</label><select id="hdr_infoframe" name="hdr_infoframe">'
     printf '<option value="0"%s>off (display switches on DV VSIF or manual HDR)</option>' "$(selected 0 "$_cur_h")"
     printf '<option value="1"%s>on (send HDR10 PQ InfoFrame during LLDV)</option>' "$(selected 1 "$_cur_h")"
     printf '</select><div class="actions"><button class="btn btn-primary" type="submit">Apply settings</button></div></form>\n'

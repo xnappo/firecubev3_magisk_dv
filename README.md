@@ -7,7 +7,7 @@ Vision, the module adds a Dolby Vision VSVDB to the EDID the Cube works from, so
 Vision (LLDV)** to a display that cannot do DV itself (a projector, for example). It re-applies the change after
 hotplug, standby wake and boot, and leaves real Dolby Vision displays alone.
 
-Current version: **v0.4.0** (see [Revision history](#revision-history)). Tested on Fire OS 7.7.1.7 (PS7717/5741),
+Current version: **v0.4.1** (see [Revision history](#revision-history)). Tested on Fire OS 7.7.1.7 (PS7717/5741),
 kernel 5.4.125-ab25, Magisk 30.7.
 
 > Unofficial, no warranty, you need root. The module changes the EDID the Cube's kernel works from; a boot-loop guard
@@ -39,16 +39,16 @@ handful are made per injection. Implementation details and device quirks are in 
 
 ## Install
 
-The ready-built module is [`dist/firecube_lldv-v0.4.0.zip`](dist/firecube_lldv-v0.4.0.zip) (about 222 KB), version
-v0.4.0. Its SHA-256 is in [`dist/SHA256SUMS`](dist/SHA256SUMS); check the download with
-`sha256sum -c dist/SHA256SUMS` (Linux/macOS/WSL) or `Get-FileHash dist\firecube_lldv-v0.4.0.zip` (PowerShell). The
-build is reproducible: `python3 tools/build_zip.py module dist/firecube_lldv-v0.4.0.zip` regenerates the same bytes.
+The ready-built module is [`dist/firecube_lldv-v0.4.1.zip`](dist/firecube_lldv-v0.4.1.zip) (about 222 KB), version
+v0.4.1. Its SHA-256 is in [`dist/SHA256SUMS`](dist/SHA256SUMS); check the download with
+`sha256sum -c dist/SHA256SUMS` (Linux/macOS/WSL) or `Get-FileHash dist\firecube_lldv-v0.4.1.zip` (PowerShell). The
+build is reproducible: `python3 tools/build_zip.py module dist/firecube_lldv-v0.4.1.zip` regenerates the same bytes.
 
 Install it from the Magisk app (Modules, Install from storage) or, over adb (this is the route used in testing):
 
 ```
-adb push dist/firecube_lldv-v0.4.0.zip /data/local/tmp/
-adb shell su -c "magisk --install-module /data/local/tmp/firecube_lldv-v0.4.0.zip"
+adb push dist/firecube_lldv-v0.4.1.zip /data/local/tmp/
+adb shell su -c "magisk --install-module /data/local/tmp/firecube_lldv-v0.4.1.zip"
 ```
 
 Reboot. In testing the watcher started about 8 s after `service.sh` and had injected about 25 s after it. Check with:
@@ -72,7 +72,7 @@ The `lldv` command (run as root) changes them. The running watcher picks the cha
 | `lldv list` | the selectable maxLum values and primaries presets |
 | `lldv set maxlum <cd/m2>` | peak luminance; snaps to the nearest of 32 steps; `0` keeps the base block's value |
 | `lldv set primaries <name>` | `BT709`, `BT2020`, `DCI-P3`, `LS12000`, or `base` (keeps the base block's primaries, which are `BT2020` by default) |
-| `lldv set hdr_infoframe on\|off` | send a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in hardware Bank 6 whenever the Cube outputs LLDV (`off` by default) |
+| `lldv set hdr_infoframe on\|off` | **(experimental)** send a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in hardware Bank 6 whenever the Cube outputs LLDV (`off` by default) |
 | `lldv set web enabled[:port]` | enable the browser UI; optional port defaults to `18765` and is written to `/data/adb/lldv.conf` |
 | `lldv cycle` | next primaries preset |
 | `lldv reset [maxlum\|primaries\|hdr_infoframe]` | remove the override(s) |
@@ -129,31 +129,24 @@ Each coordinate has a limited reachable range in a v2 block (blue only 8 steps p
 You can also edit `/data/adb/lldv.conf` by hand (`VSVDB=`, `MAXLUM=`, `PRIMARIES=`, `HDR_INFOFRAME=`, `POLL=`,
 `SETTLE=`, `HOLDOFF=`). It is sourced as shell, so it is ignored unless owned by root and not group/world-writable.
 
-### Forcing the display's HDR EOTF (HDR10 InfoFrame)
+### Forcing the display's HDR EOTF (HDR10 InfoFrame — experimental)
+
+> **Experimental:** The `HDR_INFOFRAME` option is **off by default** (`HDR_INFOFRAME=0`; when off, the module's behavior is completely unchanged from earlier versions). Because forcing an HDR10 InfoFrame during LLDV has to coordinate AVMUTE locks (`r1`/`r-1`), `bist_lock` (`hdmitx_set_vsif_pkt()` suppression), and hardware InfoFrame Bank 6 writes across HDMI hotplugs, **there may be device power-on / HDMI handshake sequencing issues** depending on the order in which your Cube, AVR, and display boot or wake up (if the display comes up in SDR after a simultaneous power cycle, switching AVR/display inputs and back or waking the display before the Cube resolves it). If your display or projector has its own setting to force the HDR / SMPTE ST 2084 PQ EOTF, keeping `HDR_INFOFRAME=0` and using the display's EOTF setting is simpler and avoids handshake timing sensitivity.
 
 Spoofing LLDV has two sides:
 1. **The player (Cube)** sees the injected Dolby Vision VSVDB in the EDID and outputs player-led LLDV (12-bit YCbCr 4:2:2, BT.2020, dynamically tone-mapped to `maxLum`) with a Dolby Vision Vendor-Specific InfoFrame (VSIF, OUI `00-D0-46`) in hardware InfoFrame Bank 8.
 2. **The display** needs to use its HDR (SMPTE ST 2084 PQ) EOTF curve. Because `hdmitx_set_vsif_pkt()` disables hardware InfoFrame Bank 6 (the standard CTA-861.3 HDR10 Dynamic Range & Mastering InfoFrame) when entering LLDV, an HDR10-only display that ignores the Dolby VSIF will stay in SDR unless you either force HDR EOTF on the display (e.g. Epson LS12000) or send an HDR10 DRM InfoFrame alongside the LLDV signal (what an external HDFury box does).
 
-On the Cube 3, the HDMI transmitter driver (`hdmitx21` in `hdmi_tx_main.c:2734-2736`) exposes an atomic `config`
-command (`echo hdr > /sys/class/amhdmitx/amhdmitx0/config`) that calls `hdmitx_set_drm_pkt()` under the driver's own
-spinlocks: it disables the Dolby Vision VSIF in Bank 8, enables the CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame
-in Bank 6 + BT.2020 in the AVI InfoFrame (Bank 0), and updates `hdr_transfer_feature = T_SMPTE_ST_2084` so the kernel's
-`hdr_work_func` does not clear it, while the Dolby Vision hardware core (`amdv`) continues outputting 12-bit YCbCr
-4:2:2 LLDV. If your display cannot manually force its HDR EOTF, enable `HDR_INFOFRAME`:
+If your display cannot manually force its HDR EOTF, you can enable the experimental `HDR_INFOFRAME` mode:
 
 ```
 su -c '/data/adb/modules/firecube_lldv/lldv set hdr_infoframe on'
 ```
 
-(or set **HDR10 InfoFrame** to `on` in the browser UI). When enabled (`HDR_INFOFRAME=1`, off by default), the watcher
-monitors `/sys/class/amhdmitx/amhdmitx0/hdmi_hdr_status`:
-- Whenever `hdmi_hdr_status` is `DolbyVision-Lowlatency` (after EDID injection, at boot, or after `amdv` re-sends the
-  Dolby VSIF on a mode/stream transition), the watcher waits 2 s for any in-progress `hdr_work_func` to finish and
-  writes `hdr` to `/sys/class/amhdmitx/amhdmitx0/config`. `hdmi_hdr_status` then reports `HDR10-GAMMA_ST2084` while
-  `attr` remains `422,12bit` LLDV and the display switches to HDR10.
-- When `hdmi_hdr_status` switches to `SDR` (e.g. in adaptive mode) or when you run `lldv set hdr_infoframe off`, the
-  module writes `sdr` to `/sys/class/amhdmitx/amhdmitx0/config` to turn the HDR10 DRM InfoFrame off.
+(or set **HDR10 InfoFrame** to `on` in the browser UI). When enabled (`HDR_INFOFRAME=1`), the watcher:
+- Holds AVMUTE (`echo r1 > /sys/class/amhdmitx/amhdmitx0/avmute`) and sets `bist_lock = 1` (`echo bistline > debug` + `echo 0 > /sys/class/display/bist`, which suppresses `hdmitx_set_vsif_pkt()` while keeping normal video output) **before** loading `/dev/lldv_p` and cycling `fake_plug`, so the kernel never transmits a transient `hdr_work_func: send zero DRM` (SDR) packet or Dolby Vision VSIF during the mode switch.
+- Runs `echo hdr > /sys/class/amhdmitx/amhdmitx0/config` and loads the 31-byte CTA-861.3 HDR10 (SMPTE ST 2084 PQ, BT.2020 Mastering Display Primaries, D65 white point, `1000 / 0.0049 cd/m²` luminance) DRM InfoFrame into hardware InfoFrame Bank 6 (`0x6BF..0x6DF`) before releasing AVMUTE (`r-1`), and refreshes Bank 6 again after `HOLDOFF` (15 s) for slow-booting displays.
+- When you run `lldv set hdr_infoframe off` (or `lldv reset`), clears `bist_lock` (`bistoff`) and restores the normal Dolby Vision VSIF state.
 
 ### Optional browser UI
 
@@ -200,11 +193,11 @@ Tested on the Cube:
 | Live settings change (`lldv set`, `lldv cycle`) | each change re-injected the new block, no reboot |
 | All four primaries presets and maxLum (v0.2.2) | the VSVDB the kernel reports matches the expected bytes for every preset, DCI-P3 + maxLum 1000 and a bad preset name (`captures/test82_watch4_v022.txt`) |
 | Boot-loop guard counting and its 5-minute clear | real boots |
-| Shell code on the device (v0.4.0) | 104 unit checks pass under both the adb shell and Magisk's busybox ash, including `lldv show` version output, `lldv set web enabled[:port]`, `lldv set hdr_infoframe on\|off`, `lldv edid` standby fallback, and the watcher's sysfs readers on CRLF, empty and missing files (`captures/test110_units_hdr_if.txt`); 17 primaries checks pass (`captures/test81_gamut_v022.txt`, the primaries code is unchanged since v0.2.2) |
+| Shell code on the device (v0.4.1) | 104 unit checks pass under both the adb shell and Magisk's busybox ash, including `lldv show` version output, `lldv set web enabled[:port]`, `lldv set hdr_infoframe on\|off`, `lldv edid` standby fallback, and the watcher's sysfs readers on CRLF, empty and missing files (`captures/test110_units_hdr_if.txt`); 17 primaries checks pass (`captures/test81_gamut_v022.txt`, the primaries code is unchanged since v0.2.2) |
 | Action button (v0.2.3+) | prints the version, settings, status, log and example commands, and leaves `/data/adb/lldv.conf` unchanged (`captures/test95_action_v023.txt`) |
 | Watcher pass on the new code (v0.2.3) | a single `--once` pass under both shells reads the display state and exits cleanly (`captures/test97_once_v023.txt`) |
-| Browser UI (v0.3.x–v0.4.0) | GET/POST (including `hdr_infoframe`) and `?edid=live`/`?edid=orig` work from the PC; version heading and EDID analyzer card verified; invalid values are rejected; reset and duplicate-start protection work; CGI passes under both shells and the real override is unchanged (`captures/test98_web_v030.txt`, `test102_web_v031.txt`, `test107_web_v032.txt`, `test108_web_edid.txt`, `test111_web_hdr_if.txt`) |
-| HDR10 InfoFrame injection (v0.4.0) | `lldv set hdr_infoframe on` / watcher switches the HDMI TX InfoFrame state to HDR10 (`echo hdr > /sys/class/amhdmitx/amhdmitx0/config`) during `DolbyVision-Lowlatency` (`422,12bit`), confirmed switching an Epson LS12000 projector (in `Auto` dynamic-range mode through a Denon AVR) from SDR to HDR10 while LLDV stays active (`captures/test112_live_hdr_if.txt`) |
+| Browser UI (v0.3.x–v0.4.1) | GET/POST (including `hdr_infoframe`) and `?edid=live`/`?edid=orig` work from the PC; version heading and EDID analyzer card verified; invalid values are rejected; reset and duplicate-start protection work; CGI passes under both shells and the real override is unchanged (`captures/test98_web_v030.txt`, `test102_web_v031.txt`, `test107_web_v032.txt`, `test108_web_edid.txt`, `test111_web_hdr_if.txt`) |
+| HDR10 InfoFrame injection (v0.4.1, experimental) | `lldv set hdr_infoframe on` / watcher holds `avmute r1` + `bist_lock=1` across `load /dev/lldv_p` and `fake_plug`, writes the 31-byte CTA-861.3 HDR10 DRM InfoFrame to Bank 6, and releases `avmute r-1`, confirmed switching an Epson LS12000 projector (in `Auto` dynamic-range mode through a Denon AVR) into HDR10 while `422,12bit` LLDV stays active (`captures/test112_live_hdr_if.txt`) |
 | Browser UI boot tests (v0.3.x) | real reboots with `WEB=1`: the listener starts from `service.sh`, one watcher and one `httpd`; a browser POST changed primaries and the watcher re-injected the matching VSVDB; config then restored and the listener stopped (v0.3.0: `captures/test100_boot_web_v030.txt`, `test101_restore_v030.txt`; v0.3.1, no auth: `test104_boot_web_v031.txt`, `test105_restore_v031.txt`) |
 | `lldv edid` | output round-trips byte-for-byte to the EDID file the watcher loaded and to the saved original |
 
@@ -254,7 +247,8 @@ crash. The EDID route needs none of that.
 
 | Version | Changes |
 |---|---|
-| v0.4.0 | Added optional **HDR10 InfoFrame (`HDR_INFOFRAME=1`)** (`lldv set hdr_infoframe on\|off`, `lldv reset hdr_infoframe`, and Web UI dropdown) using the kernel's atomic `/sys/class/amhdmitx/amhdmitx0/config` (`echo hdr` / `echo sdr`) handler to replace the Dolby Vision VSIF with a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame whenever the Cube enters `DolbyVision-Lowlatency`, allowing HDR10-only displays (verified on an Epson LS12000 in `Auto` mode) to automatically switch into HDR10 EOTF mode (104 unit checks per shell). |
+| v0.4.1 | Experimental `HDR_INFOFRAME=1`: hold `avmute` (`r1`/`r-1`) and `bist_lock=1` (`bistline` + `/sys/class/display/bist = 0`) before `load /dev/lldv_p` and across `fake_plug`, load the full 31-byte CTA-861.3 HDR10 Mastering Display payload into Bank 6 before releasing `avmute`, keep `bist_lock=1` across transient `SDR` HPD pulses during display power-cycles, and refresh Bank 6 after `HOLDOFF`. When `HDR_INFOFRAME=0` (default), behavior is completely unchanged from v0.3.4. |
+| v0.4.0 | Added optional experimental **HDR10 InfoFrame (`HDR_INFOFRAME=1`)** (`lldv set hdr_infoframe on\|off`, `lldv reset hdr_infoframe`, and Web UI dropdown) to transmit a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in hardware Bank 6 during `DolbyVision-Lowlatency` (104 unit checks per shell). |
 | v0.3.4 | Browser UI: styled with dark slate theme, 64×64 favicon, `base (BT2020)` primaries label, and bundled local `edid-decode` WebAssembly (`edid-decode.js` + `edid-decode.wasm`) to decode the live or original EDID inline on the page. `lldv edid` now falls back to `/dev/lldv_p` when the kernel's `rawedid` is all zeros in standby (97 unit checks per shell). |
 | v0.3.3 | Added module version display to `lldv show` and the browser UI heading; added `lldv set web enabled:18765` to the Action button and installer command hints; added unit tests for `lldv set web` and version output (94 checks per shell). |
 | v0.3.2 | `lldv set web enabled[:port]` creates `/data/adb/lldv.conf` with `WEB=1` and `WEB_PORT=<port>`, preserving existing settings. Port defaults to 18765 and must be 1024–65535. |
