@@ -21,6 +21,8 @@ kernel 5.4.125-ab25, Magisk 30.7.
    extension block that contains only the Dolby VSVDB**, fixes the block count and checksums, and loads it back.
    Appending a block (not editing the existing one) matters because many displays' CTA blocks are full and have no
    room for the 12-byte VSVDB. The kernel parser walks every CTA block, so a separate block always works.
+   (Displays that already report Dolby Vision are left alone unless you opt in to `VSVDB_MODE=replace`, see
+   [VSVDB mode](#vsvdb-mode-append-or-replace).)
 3. Android only re-reads the display capabilities on a plug event, so after loading the watcher cycles
    `fake_plug` 0 then 1 (a short screen blink).
 4. A loaded EDID is thrown away whenever the kernel re-reads the display (hotplug, and also a standby wake **with no
@@ -73,9 +75,10 @@ The `lldv` command (run as root) changes them. The running watcher picks the cha
 | `lldv set maxlum <cd/m2>` | peak luminance; snaps to the nearest of 32 steps; `0` keeps the base block's value |
 | `lldv set primaries <name>` | `BT709`, `BT2020`, `DCI-P3`, `LS12000`, or `base` (keeps the base block's primaries, which are `BT2020` by default) |
 | `lldv set hdr_infoframe on\|off` | **(experimental)** send a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in hardware Bank 6 whenever the Cube outputs LLDV (`off` by default) |
+| `lldv set vsvdb_mode append\|replace` | `append` (default): only add a block when the display reports no Dolby Vision. `replace`: also overwrite a DV display's own single 12-byte VSVDB in place (see [VSVDB mode](#vsvdb-mode-append-or-replace)) |
 | `lldv set web enabled[:port]` | enable the browser UI; optional port defaults to `18765` and is written to `/data/adb/lldv.conf` |
 | `lldv cycle` | next primaries preset |
-| `lldv reset [maxlum\|primaries\|hdr_infoframe]` | remove the override(s) |
+| `lldv reset [maxlum\|primaries\|hdr_infoframe\|vsvdb_mode]` | remove the override(s) |
 | `lldv edid [orig]` | the EDID as hex, 16 bytes per line, to paste into an EDID analyzer (see below) |
 | `lldv log [n]` | tail of `/data/local/tmp/lldv.log` |
 
@@ -126,8 +129,30 @@ With the default base block, `BT2020` therefore gives the same VSVDB as `base` (
 Each coordinate has a limited reachable range in a v2 block (blue only 8 steps per axis); see
 `module/lldv_gamut.sh`. The v2 block has no white-point field.
 
-You can also edit `/data/adb/lldv.conf` by hand (`VSVDB=`, `MAXLUM=`, `PRIMARIES=`, `HDR_INFOFRAME=`, `POLL=`,
+You can also edit `/data/adb/lldv.conf` by hand (`VSVDB=`, `MAXLUM=`, `PRIMARIES=`, `HDR_INFOFRAME=`, `VSVDB_MODE=`, `POLL=`,
 `SETTLE=`, `HOLDOFF=`). It is sourced as shell, so it is ignored unless owned by root and not group/world-writable.
+
+### VSVDB mode (append or replace)
+
+`VSVDB_MODE` decides what the module does with a display that **already reports Dolby Vision**:
+
+| Value | Behaviour |
+|---|---|
+| `append` (default) | Real Dolby Vision displays are left completely alone. A block is only added when the display reports no DV. |
+| `replace` | **Opt-in.** The display's own 12-byte Dolby VSVDB is overwritten in place with the module's VSVDB (after `PRIMARIES` and `MAXLUM` are applied). A display with no DV still gets the appended block as usual. |
+
+```
+su -c '/data/adb/modules/firecube_lldv/lldv set vsvdb_mode replace'
+su -c '/data/adb/modules/firecube_lldv/lldv reset vsvdb_mode'
+```
+
+(or use the **Dolby VSVDB mode** dropdown in the browser UI). `replace` changes only that block's bytes and its CTA
+checksum; the block count and every other byte stay as they were. It refuses, and loads nothing, unless the EDID holds
+exactly one Dolby VSVDB, it is 12 bytes long, and its CTA block checksum is good. The usual safety rules still apply:
+16-byte writes to the `edid` node, a settle delay, one attempt per EDID and settings combination, and a hold-off. If the
+kernel does not report DV after the load, the watcher logs a warning and leaves the patched EDID loaded (it does not
+reload the original; the original is kept in `/dev/lldv_o` and `lldv edid orig` shows it). Use `append` if you want
+the display's own Dolby block untouched. `replace` has been unit-tested, but not yet run end to end on a live display.
 
 ### Forcing the display's HDR EOTF (HDR10 InfoFrame — experimental)
 
@@ -150,7 +175,7 @@ su -c '/data/adb/modules/firecube_lldv/lldv set hdr_infoframe on'
 
 ### Optional browser UI
 
-A small browser page is available for changing primaries and maxLum without `adb`. It is **disabled by default**.
+A small browser page is available for changing primaries, maxLum, the HDR10 InfoFrame option and the VSVDB mode without `adb`. It is **disabled by default**.
 The easiest way to enable it is to let `lldv set web` create `/data/adb/lldv.conf` for you:
 
 ```
