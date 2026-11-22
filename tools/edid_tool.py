@@ -6,6 +6,7 @@ Commands:
   strip-dv <in.bin> <out.bin>               remove every Dolby VSVDB from the CTA blocks (simulates a non-DV sink)
   add-dv   <in.bin> <out.bin> [hex]         append a new CTA block holding only the DV VSVDB and bump the extension count
                                             (hex defaults to the V2 low-latency template below)
+  replace-dv <in.bin> <out.bin> [hex]         overwrite the display's single 12-byte Dolby VSVDB in place (VSVDB_MODE=replace)
 """
 import sys
 
@@ -102,6 +103,36 @@ def add_dv(data, dv):
     return bytes(out)
 
 
+def replace_dv(data, dv):
+    """Overwrite the single 12-byte Dolby VSVDB in place with dv (12 bytes). Mirrors lldv_replace_edid in the module:
+    SystemExit on no/several Dolby blocks, a block that is not 12 bytes, or a bad CTA checksum."""
+    if len(dv) != 12 or dv[:5] != bytes.fromhex("eb0146d000"):
+        raise SystemExit("vsvdb is not a 12-byte Dolby VSVDB")
+    out = bytearray(data)
+    hits = []
+    for b in range(1, len(out) // 128):
+        blk = out[b * 128:(b + 1) * 128]
+        if blk[0] != 2:
+            continue
+        for off, ln, tag, ext in data_blocks(blk):
+            if is_dv(blk, off, ln, tag, ext):
+                hits.append((b, off, ln))
+    if not hits:
+        raise SystemExit("no Dolby VSVDB in the EDID")
+    if len(hits) != 1:
+        raise SystemExit("%d Dolby VSVDBs found, expected exactly 1" % len(hits))
+    b, off, ln = hits[0]
+    if ln != 12:
+        raise SystemExit("existing Dolby VSVDB is %d bytes, not 12" % ln)
+    blk = bytearray(out[b * 128:(b + 1) * 128])
+    if sum(blk) & 0xFF:
+        raise SystemExit("CTA block %d checksum" % b)
+    blk[off:off + 12] = dv
+    checksum_fix(blk)
+    out[b * 128:(b + 1) * 128] = blk
+    return bytes(out)
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__)
@@ -117,6 +148,11 @@ def main(argv):
     elif cmd == "add-dv":
         dv = bytes.fromhex(argv[4]) if len(argv) > 4 else DEFAULT_DV
         res = add_dv(data, dv)
+        open(argv[3], "wb").write(res)
+        info(res)
+    elif cmd == "replace-dv":
+        dv = bytes.fromhex(argv[4]) if len(argv) > 4 else DEFAULT_DV
+        res = replace_dv(data, dv)
         open(argv[3], "wb").write(res)
         info(res)
     else:

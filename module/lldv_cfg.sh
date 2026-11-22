@@ -15,6 +15,7 @@ VSVDB=eb0146d0004903485798a953
 MAXLUM=385
 PRIMARIES=
 HDR_INFOFRAME=0
+VSVDB_MODE=append
 POLL=2
 SETTLE=3
 HOLDOFF=15
@@ -62,6 +63,13 @@ lldv_effective() {
             *) VSVDB_EFF=$_e ;;
         esac
     fi
+    case "${VSVDB_MODE:-append}" in
+        append | replace) VSVDB_MODE=${VSVDB_MODE:-append} ;;
+        *)
+            CFG_ERRORS="$CFG_ERRORS VSVDB_MODE=$VSVDB_MODE ignored: must be append or replace;"
+            VSVDB_MODE=append
+            ;;
+    esac
     case "${HDR_INFOFRAME:-0}" in
         0 | 1) HDR_INFOFRAME=${HDR_INFOFRAME:-0} ;;
         *)

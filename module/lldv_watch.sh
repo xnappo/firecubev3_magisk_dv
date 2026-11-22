@@ -47,7 +47,7 @@ log() {
 _CFG_KEY=""
 reload_cfg() {
     . "$MODDIR/lldv_cfg.sh"
-    _key="${VSVDB}|${PRIMARIES}|${MAXLUM}|${HDR_INFOFRAME}"
+    _key="${VSVDB}|${PRIMARIES}|${MAXLUM}|${HDR_INFOFRAME}|${VSVDB_MODE}"
     if [ "$_key" != "$_CFG_KEY" ]; then
         lldv_effective
         _CFG_KEY="$_key"
@@ -250,7 +250,11 @@ sync_hdr_infoframe() {
 # $2 = what happened, for the log. On failure the display's original EDID is loaded again.
 do_inject() {
     rm -f "$PATCHED"
-    _res=$(lldv_patch_edid "$1" "$PATCHED" "$VSVDB_EFF")
+    if [ "$INJ_REPLACE" = "1" ]; then
+        _res=$(lldv_replace_edid "$1" "$PATCHED" "$VSVDB_EFF")
+    else
+        _res=$(lldv_patch_edid "$1" "$PATCHED" "$VSVDB_EFF")
+    fi
     case "$_res" in
         OK) ;;
         PRESENT)
@@ -286,7 +290,7 @@ do_inject() {
     # we do not write to the edid node again.
     _tries=0
     while [ "$_tries" -lt 2 ]; do
-        if sink_has_dv; then
+        if sink_has_dv && { [ "$INJ_REPLACE" != "1" ] || [ "$(vsvdb_now)" = "$VSVDB_EFF" ]; }; then
             rm -f "$HDR_IF_FILE"
             LAST_HDR_IF_KEY=""
             plug_cycle
@@ -321,7 +325,23 @@ inject_new() {
         return 1
     fi
     cp "$SAVED" "$ORIG"
+    INJ_REPLACE=0
     do_inject "$SAVED" injected
+}
+
+# VSVDB_MODE=replace on a display that reports its own Dolby VSVDB: save its EDID (kept as the original) and
+# overwrite that 12-byte block in place. lldv_replace_edid refuses anything but exactly one 12-byte block.
+inject_replace() {
+    rm -f "$SAVED" "$ORIG"
+    edid_cmd "$CMD_SAVE" || return 1
+    sleep 1
+    if [ ! -s "$SAVED" ]; then
+        log "ERROR save of the live EDID failed"
+        return 1
+    fi
+    cp "$SAVED" "$ORIG"
+    INJ_REPLACE=1
+    do_inject "$SAVED" replaced || { INJ_REPLACE=0; return 1; }
 }
 
 # Settings changed while our own block is active: patch the saved original with the new block
@@ -342,6 +362,29 @@ check_once() {
     sync_hdr_infoframe
 
     if sink_has_dv; then
+        # Opt-in VSVDB_MODE=replace: the display's own block (not ours, not already the wanted one) is overwritten.
+        # Same safety as an injection: settle first, one attempt per EDID+settings, hold-off afterwards.
+        if [ "$VSVDB_MODE" = "replace" ]; then
+            _vn=$(vsvdb_now)
+            if [ -n "$_vn" ] && [ "$_vn" != "$VSVDB_EFF" ] && [ "$_vn" != "$INJECTED" ] && have_edid; then
+                _sig=$(edid_sig)
+                if [ "$_sig|$VSVDB_EFF" != "$LAST_FAIL" ]; then
+                    sleep "$SETTLE"
+                    [ "$(rd "$E/hpd_state")" = "1" ] || return 1
+                    [ "$(edid_sig)" = "$_sig" ] || return 1
+                    log "display reports its own Dolby VSVDB $_vn (edid $_sig), replacing"
+                    if inject_replace; then
+                        LAST_FAIL=""
+                    else
+                        LAST_FAIL="$_sig|$VSVDB_EFF"
+                    fi
+                    sleep "$HOLDOFF"
+                    sync_hdr_infoframe
+                    [ "$LAST_FAIL" = "" ]
+                    return
+                fi
+            fi
+        fi
         # Only ever touch a DV block that we injected ourselves (reported VSVDB == what we injected), and
         # only once per distinct settings value.
         if [ -n "$INJECTED" ] && [ "$VSVDB_EFF" != "$INJECTED" ] && [ "$(vsvdb_now)" = "$INJECTED" ] &&
@@ -400,6 +443,7 @@ LAST_CHANGE_FAIL=""
 LAST_CFG_MSG=""
 LAST_HDR_IF_KEY=""
 INJECTED=""
+INJ_REPLACE=0
 GUARD_CLEARED=0
 
 if [ "$1" = "--once" ]; then

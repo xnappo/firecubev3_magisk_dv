@@ -46,6 +46,91 @@ _lldv_fix_block() {
     printf '%s%02x' "$_body" $(((256 - _sum) % 256))
 }
 
+# lldv_replace_edid <in.bin> <out.bin> <vsvdb-hex>   (VSVDB_MODE=replace)
+# Overwrites the display's own 12-byte Dolby VSVDB in place with <vsvdb-hex> (also exactly 12 bytes). Nothing else
+# moves: block count, block sizes and every other byte stay as they were; only that CTA block's checksum is fixed.
+# Prints exactly one word:  OK | ABSENT (no Dolby VSVDB in the EDID) | ERR:<reason>
+# Anything unexpected (several Dolby blocks, a block that is not 12 bytes, a bad checksum) is an ERR, never a guess.
+lldv_replace_edid() {
+    _ri=$1
+    _ro=$2
+    _rv=$3
+
+    [ -f "$_ri" ] || { echo "ERR:no input file"; return 1; }
+    _rsize=$(wc -c < "$_ri")
+    if [ "$_rsize" -lt 256 ] || [ $((_rsize % 128)) -ne 0 ]; then
+        echo "ERR:length $_rsize"
+        return 1
+    fi
+    case "$_rv" in
+        *[!0-9a-f]*) echo "ERR:vsvdb is not lowercase hex"; return 1 ;;
+    esac
+    if [ "${#_rv}" -ne 24 ] || [ "${_rv:0:10}" != "eb0146d000" ]; then
+        echo "ERR:vsvdb is not a 12-byte Dolby VSVDB"
+        return 1
+    fi
+    _rhex=$(od -An -v -tx1 "$_ri" | tr -d ' \012')
+    if [ "${#_rhex}" -ne $((_rsize * 2)) ]; then
+        echo "ERR:hex conversion length ${#_rhex}"
+        return 1
+    fi
+    if [ "${_rhex:0:16}" != "00ffffffffffff00" ]; then
+        echo "ERR:bad EDID header"
+        return 1
+    fi
+
+    _rhits=0
+    _rk=1
+    while [ $_rk -lt $((_rsize / 128)) ]; do
+        _rblk=${_rhex:$((_rk * 256)):256}
+        if [ "$(_lldv_byte "$_rblk" 0)" = "2" ]; then
+            _rd=$(_lldv_byte "$_rblk" 2)
+            [ "$_rd" -gt 127 ] && _rd=127
+            _roff=4
+            while [ $_roff -lt $_rd ]; do
+                _rh=$(_lldv_byte "$_rblk" $_roff)
+                _rl=$((_rh & 31))
+                if [ $((_rh >> 5)) -eq 7 ] && [ $_rl -ge 4 ] && [ "${_rblk:$(((_roff + 1) * 2)):8}" = "0146d000" ]; then
+                    _rhits=$((_rhits + 1))
+                    _rhk=$_rk
+                    _rho=$_roff
+                    _rhl=$_rl
+                fi
+                _roff=$((_roff + _rl + 1))
+            done
+        fi
+        _rk=$((_rk + 1))
+    done
+    if [ $_rhits -eq 0 ]; then
+        echo "ABSENT"
+        return 1
+    fi
+    if [ $_rhits -ne 1 ]; then
+        echo "ERR:$_rhits Dolby VSVDBs found, expected exactly 1"
+        return 1
+    fi
+    if [ $_rhl -ne 11 ] || [ $((_rho + 12)) -gt 127 ]; then
+        echo "ERR:existing Dolby VSVDB is $((_rhl + 1)) bytes, not 12"
+        return 1
+    fi
+    _rblk=${_rhex:$((_rhk * 256)):256}
+    if [ "$(_lldv_sum "$_rblk" 128)" != "0" ]; then
+        echo "ERR:CTA block $_rhk checksum"
+        return 1
+    fi
+    _rblk="${_rblk:0:$((_rho * 2))}${_rv}${_rblk:$(((_rho + 12) * 2))}"
+    _rblk=$(_lldv_fix_block "$_rblk")
+
+    {
+        printf '%s' "${_rhex:0:$((_rhk * 256))}"
+        printf '%s' "$_rblk"
+        printf '%s' "${_rhex:$(((_rhk + 1) * 256))}"
+    } | xxd -r -p > "$_ro"
+
+    echo "OK"
+    return 0
+}
+
 lldv_patch_edid() {
     _in=$1
     _out=$2

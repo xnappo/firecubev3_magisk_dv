@@ -13,7 +13,10 @@ already made. Everything here was observed on the real device unless marked *(in
 2. Keep injections rare: one attempt per EDID+settings combination, a hold-off after each attempt. Never loop on the
    `edid` node.
 3. **Never touch a DV block the module did not inject.** A change of settings may only rewrite a block whose reported
-   VSVDB equals what the watcher injected (`INJECTED`).
+   VSVDB equals what the watcher injected (`INJECTED`). The one deliberate, opt-in exception is `VSVDB_MODE=replace`
+   (default `append`): it overwrites a display's own single 12-byte Dolby VSVDB in place (`lldv_replace_edid`), and
+   refuses anything else (several blocks, other length, bad checksum). It keeps the 16-byte writes, settle, one attempt
+   per EDID+settings and hold-off. Python mirror and tests: `tools/edid_tool.py replace-dv`, `tools/test_edid_tool.py`.
 4. `fake_plug 0` then `1` after a load is required: Android only re-reads display capabilities on a plug event. The
    kernel itself updates immediately on `load`.
 5. Do not add anything that makes the module run an unbounded or fast loop at boot. The boot-loop guard
@@ -120,8 +123,8 @@ Layout is that of `_edid_parsingvendspec()` in `hdmi_tx_edid.c` (ver 2 branch), 
   write `dist/SHA256SUMS` (`<sha256>  <zipname>`, LF, no BOM), add the new zip to the `dist/` allow-list in
   `.gitignore`, update the version in README's Install section, commit the zip with the code, then push. Only the
   current release zip is tracked; do not commit older dev builds.
-- Unit tests: `tools/dev/dev_run_units.sh` (104 checks, both shells; push `captures/edid_orig.bin` and
-  `edid_nodv_plus_dv3.bin` to `/data/local/tmp` first, the `lldv edid` tests read them). Live tests need the in-line
+- Unit tests: `tools/dev/dev_run_units.sh` (137 checks, both shells; push `captures/edid_orig.bin`,
+  `edid_nodv.bin` and `edid_nodv_plus_dv3.bin` to `/data/local/tmp` first, the `lldv edid` tests read them). Live tests need the in-line
   DV/non-DV box. `tools/dev/dev_check_edid_cmd.sh` compares `lldv edid` with the EDID files the watcher loaded.
 - **Windows host gotchas:** shell scripts must be LF (`.gitattributes` enforces it). adb output often was not
   captured by the terminal, so tests write results to a file that is then read. Run long device commands in the

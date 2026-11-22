@@ -7,7 +7,7 @@ Vision, the module adds a Dolby Vision VSVDB to the EDID the Cube works from, so
 Vision (LLDV)** to a display that cannot do DV itself (a projector, for example). It re-applies the change after
 hotplug, standby wake and boot, and leaves real Dolby Vision displays alone.
 
-Current version: **v0.4.1** (see [Revision history](#revision-history)). Tested on Fire OS 7.7.1.7 (PS7717/5741),
+Current version: **v0.4.2** (see [Revision history](#revision-history)). Tested on Fire OS 7.7.1.7 (PS7717/5741),
 kernel 5.4.125-ab25, Magisk 30.7.
 
 > Unofficial, no warranty, you need root. The module changes the EDID the Cube's kernel works from; a boot-loop guard
@@ -39,16 +39,16 @@ handful are made per injection. Implementation details and device quirks are in 
 
 ## Install
 
-The ready-built module is [`dist/firecube_lldv-v0.4.1.zip`](dist/firecube_lldv-v0.4.1.zip) (about 222 KB), version
-v0.4.1. Its SHA-256 is in [`dist/SHA256SUMS`](dist/SHA256SUMS); check the download with
-`sha256sum -c dist/SHA256SUMS` (Linux/macOS/WSL) or `Get-FileHash dist\firecube_lldv-v0.4.1.zip` (PowerShell). The
-build is reproducible: `python3 tools/build_zip.py module dist/firecube_lldv-v0.4.1.zip` regenerates the same bytes.
+The ready-built module is [`dist/firecube_lldv-v0.4.2.zip`](dist/firecube_lldv-v0.4.2.zip) (about 224 KB), version
+v0.4.2. Its SHA-256 is in [`dist/SHA256SUMS`](dist/SHA256SUMS); check the download with
+`sha256sum -c dist/SHA256SUMS` (Linux/macOS/WSL) or `Get-FileHash dist\firecube_lldv-v0.4.2.zip` (PowerShell). The
+build is reproducible: `python3 tools/build_zip.py module dist/firecube_lldv-v0.4.2.zip` regenerates the same bytes.
 
 Install it from the Magisk app (Modules, Install from storage) or, over adb (this is the route used in testing):
 
 ```
-adb push dist/firecube_lldv-v0.4.1.zip /data/local/tmp/
-adb shell su -c "magisk --install-module /data/local/tmp/firecube_lldv-v0.4.1.zip"
+adb push dist/firecube_lldv-v0.4.2.zip /data/local/tmp/
+adb shell su -c "magisk --install-module /data/local/tmp/firecube_lldv-v0.4.2.zip"
 ```
 
 Reboot. In testing the watcher started about 8 s after `service.sh` and had injected about 25 s after it. Check with:
@@ -247,6 +247,7 @@ crash. The EDID route needs none of that.
 
 | Version | Changes |
 |---|---|
+| v0.4.2 | Optional `VSVDB_MODE=replace` (`lldv set vsvdb_mode append\|replace`, `lldv reset vsvdb_mode`, and Web UI dropdown): when the display already reports Dolby Vision, overwrite its own single 12-byte VSVDB in place instead of leaving it alone; refused unless the EDID holds exactly one 12-byte Dolby block with a good checksum. Default `append` is unchanged. Unit-tested only (137 checks per shell on the device, 8 Python tests in `tools/test_edid_tool.py`); the replace flow has not been run end to end on a live display. |
 | v0.4.1 | Experimental `HDR_INFOFRAME=1`: hold `avmute` (`r1`/`r-1`) and `bist_lock=1` (`bistline` + `/sys/class/display/bist = 0`) before `load /dev/lldv_p` and across `fake_plug`, load the full 31-byte CTA-861.3 HDR10 Mastering Display payload into Bank 6 before releasing `avmute`, keep `bist_lock=1` across transient `SDR` HPD pulses during display power-cycles, and refresh Bank 6 after `HOLDOFF`. When `HDR_INFOFRAME=0` (default), behavior is completely unchanged from v0.3.4. |
 | v0.4.0 | Added optional experimental **HDR10 InfoFrame (`HDR_INFOFRAME=1`)** (`lldv set hdr_infoframe on\|off`, `lldv reset hdr_infoframe`, and Web UI dropdown) to transmit a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in hardware Bank 6 during `DolbyVision-Lowlatency` (104 unit checks per shell). |
 | v0.3.4 | Browser UI: styled with dark slate theme, 64×64 favicon, `base (BT2020)` primaries label, and bundled local `edid-decode` WebAssembly (`edid-decode.js` + `edid-decode.wasm`) to decode the live or original EDID inline on the page. `lldv edid` now falls back to `/dev/lldv_p` when the kernel's `rawedid` is all zeros in standby (97 unit checks per shell). |

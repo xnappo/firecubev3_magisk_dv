@@ -125,6 +125,17 @@ check() {
   check "hdr_if config command written on off" "$(tr '\n' ',' < $U/cfg)" "sdr,"
   check "reset hdr_infoframe" "$($L reset hdr_infoframe | head -1)" "HDR_INFOFRAME override removed"
   $L reset >/dev/null
+  check "show vsvdb_mode default" "$($L show | grep '^vsvdb_mode' | tr -s ' ')" "vsvdb_mode : append"
+  check "set vsvdb_mode replace"  "$($L set vsvdb_mode replace | head -1)" "VSVDB_MODE=replace (overwrite the display's own 12-byte Dolby VSVDB in place)"
+  check "override has vsvdb_mode" "$(cat $LLDV_OVERRIDE)" "VSVDB_MODE=replace"
+  check "show vsvdb_mode replace" "$($L show | grep '^vsvdb_mode' | tr -s ' ')" "vsvdb_mode : replace"
+  check "set vsvdb_mode upper"    "$($L set vsvdb_mode APPEND | head -1)" "VSVDB_MODE=append (only add a block when the display reports no Dolby Vision)"
+  check "set vsvdb_mode bad"      "$($L set vsvdb_mode both 2>&1 | head -1)" "lldv: usage: lldv set vsvdb_mode append|replace"
+  check "vsvdb_mode unchanged by bad input" "$(cat $LLDV_OVERRIDE)" "VSVDB_MODE=append"
+  $L set vsvdb_mode replace >/dev/null
+  check "reset vsvdb_mode"        "$($L reset vsvdb_mode | head -1)" "VSVDB_MODE override removed"
+  check "vsvdb_mode back to default" "$($L show | grep '^vsvdb_mode' | tr -s ' ')" "vsvdb_mode : append"
+  $L reset >/dev/null
   check "log"                "$($L log 5)" "11-14 00:00:00 test line"
   check "unknown command"    "$($L frobnicate 2>&1 | head -1)" "lldv: unknown command 'frobnicate' (show, list, set, cycle, reset, edid, log)"
 
@@ -191,6 +202,67 @@ check() {
           check "edid all-zero without patched file fails" "$(LLDV_RAWEDID=$U/live_zero.hex LLDV_PATCHEDEDID=$U/nonexistent $L edid 2>&1 | grep -c '^lldv: no EDID available from ')" "1"
       fi
       unset LLDV_RAWEDID LLDV_ORIGEDID LLDV_PATCHEDEDID
+  fi
+
+  echo "== VSVDB_MODE config"
+  MODDIR=$U/mod
+  export LLDV_OVERRIDE=$U/lldv_mode.conf
+  rm -f $LLDV_OVERRIDE
+  . $M/lldv_cfg.sh; lldv_effective
+  check "VSVDB_MODE default append" "$VSVDB_MODE" "append"
+  echo "VSVDB_MODE=replace" > $LLDV_OVERRIDE; chmod 600 $LLDV_OVERRIDE
+  . $M/lldv_cfg.sh; lldv_effective
+  check "VSVDB_MODE replace accepted" "$VSVDB_MODE" "replace"
+  check "VSVDB_MODE replace no errors" "$CFG_ERRORS" ""
+  echo "VSVDB_MODE=bogus" > $LLDV_OVERRIDE
+  . $M/lldv_cfg.sh; lldv_effective
+  check "VSVDB_MODE bad falls back to append" "$VSVDB_MODE" "append"
+  check "VSVDB_MODE bad is reported" "$(echo "$CFG_ERRORS" | grep -c 'VSVDB_MODE=bogus ignored')" "1"
+  rm -f $LLDV_OVERRIDE
+
+  echo "== lldv_replace_edid"
+  . $M/lldv_edid.sh
+  # edid_nodv.bin = the development TV's EDID with its Dolby VSVDB stripped (captures/edid_nodv.bin, pushed to /data/local/tmp)
+  NODV=$T/edid_nodv.bin
+  if [ "$(wc -c < $NODV 2>/dev/null)" != "256" ]; then
+      FAIL=$((FAIL + 1)); echo "FAIL replace tests need $NODV (256 bytes)"
+  else
+      OLDDV=eb0146d0004903485798a953
+      NEWDV=eb0146d000490380a15855a2
+      lldv_patch_edid $NODV $U/dv.bin $OLDDV > /dev/null
+      check "replace: source has 3 blocks"   "$(wc -c < $U/dv.bin | tr -d ' ')" "384"
+      check "replace: OK"                    "$(lldv_replace_edid $U/dv.bin $U/rep.bin $NEWDV)" "OK"
+      check "replace: same length"           "$(wc -c < $U/rep.bin | tr -d ' ')" "384"
+      od -An -v -tx1 $U/dv.bin | tr -d ' \012' > $U/dv.hex
+      od -An -v -tx1 $U/rep.bin | tr -d ' \012' > $U/rep.hex
+      # TD/TR/TB: not _d/_r, which lldv_patch_edid/lldv_replace_edid use as temporaries
+      TD=$(cat $U/dv.hex); TR=$(cat $U/rep.hex)
+      check "replace: blocks 0-1 untouched"  "${TR:0:512}" "${TD:0:512}"
+      check "replace: new VSVDB in place"    "${TR:520:24}" "$NEWDV"
+      check "replace: old VSVDB gone"        "$(echo "$TR" | grep -c $OLDDV)" "0"
+      check "replace: block 2 header/D kept" "${TR:512:8}" "${TD:512:8}"
+      check "replace: block 2 tail kept"     "${TR:544:208}" "${TD:544:208}"
+      check "replace: block 2 checksum"      "$(_lldv_sum "${TR:512:256}" 128)" "0"
+      check "replace: base block unchanged"  "$(_lldv_sum "${TR:0:256}" 128)" "0"
+      check "replace: same VSVDB is a no-op" "$(lldv_replace_edid $U/dv.bin $U/rep2.bin $OLDDV; cmp $U/dv.bin $U/rep2.bin >/dev/null 2>&1 && echo same)" "OK
+same"
+      # no Dolby block at all
+      check "replace: no DV block -> ABSENT" "$(lldv_replace_edid $NODV $U/x.bin $NEWDV)" "ABSENT"
+      # existing block is 13 bytes
+      lldv_patch_edid $NODV $U/dv13.bin ec0146d0004903485798a95300 > /dev/null
+      check "replace: 13-byte block refused" "$(lldv_replace_edid $U/dv13.bin $U/x.bin $NEWDV)" "ERR:existing Dolby VSVDB is 13 bytes, not 12"
+      # two Dolby blocks: copy block 2 as block 3, extension count 3
+      { TB=${TD:0:252}; printf '%s' "$(_lldv_fix_block "${TB}03${TD:254:2}")"; printf '%s' "${TD:256:256}${TD:512:256}${TD:512:256}"; } | xxd -r -p > $U/dv2.bin
+      check "replace: two blocks refused"    "$(lldv_replace_edid $U/dv2.bin $U/x.bin $NEWDV)" "ERR:2 Dolby VSVDBs found, expected exactly 1"
+      # bad inputs
+      check "replace: bad vsvdb refused"     "$(lldv_replace_edid $U/dv.bin $U/x.bin eb0146d00049)" "ERR:vsvdb is not a 12-byte Dolby VSVDB"
+      check "replace: uppercase refused"     "$(lldv_replace_edid $U/dv.bin $U/x.bin EB0146D000490380A15855A2)" "ERR:vsvdb is not lowercase hex"
+      check "replace: missing input"         "$(lldv_replace_edid $U/nonexistent $U/x.bin $NEWDV)" "ERR:no input file"
+      # a corrupted CTA checksum is refused, not repaired
+      { printf '%s' "${TD:0:766}"; printf '00'; } | xxd -r -p > $U/dvbad.bin
+      check "replace: bad CTA checksum refused" "$(lldv_replace_edid $U/dvbad.bin $U/x.bin $NEWDV)" "ERR:CTA block 2 checksum"
+      # append mode helper is untouched: patching an EDID that already has DV still says PRESENT
+      check "append: PRESENT still reported" "$(lldv_patch_edid $U/dv.bin $U/x.bin $NEWDV)" "PRESENT"
   fi
 
   echo "== watcher helpers (the real rd, sink_has_dv, vsvdb_now from lldv_watch.sh, on fake sysfs files)"

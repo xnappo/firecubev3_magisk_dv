@@ -8,10 +8,13 @@
 #   lldv set maxlum <cd/m2>|0      peak luminance to advertise (nearest of 32 steps; 0 = base block's own value)
 #   lldv set primaries <preset>    BT709 | BT2020 | DCI-P3 | LS12000 | base (= the base block's own primaries)
 #   lldv set hdr_infoframe on|off  send a CTA-861.3 HDR10 (SMPTE ST 2084 PQ) DRM InfoFrame in Bank 6 during LLDV
+#   lldv set vsvdb_mode append|replace
+#                                  append (default): add a block only when the display has no DV.
+#                                  replace: also overwrite a DV display's own single 12-byte VSVDB in place
 #   lldv set web enabled[:port]    write WEB=1 and WEB_PORT=port to /data/adb/lldv.conf (default port 18765;
 #                                  the page starts at the next reboot, or via lldv_web.sh)
 #   lldv cycle                     next primaries preset: base > BT709 > BT2020 > DCI-P3 > LS12000 > base
-#   lldv reset [maxlum|primaries|hdr_infoframe]
+#   lldv reset [maxlum|primaries|hdr_infoframe|vsvdb_mode]
 #                                  remove the override(s); the module's lldv.conf defaults apply again
 #   lldv edid [orig]               the EDID as hex, 16 bytes per line, ready to paste into an EDID analyzer.
 #                                  Default = the live EDID the kernel holds now (includes the injected block);
@@ -115,6 +118,7 @@ cmd_show() {
     else
         echo "hdr_if     : 0 (off)"
     fi
+    echo "vsvdb_mode : ${VSVDB_MODE:-append}"
     echo "effective  : $VSVDB_EFF"
     [ -n "$CFG_ERRORS" ] && echo "WARNING    :$CFG_ERRORS"
     [ -n "$LLDV_CFG_WARN" ] && echo "WARNING    : $LLDV_CFG_WARN"
@@ -221,7 +225,22 @@ cmd_set() {
             esac
             after_change
             ;;
-        *) die "usage: lldv set maxlum <cd/m2>|0   or   lldv set primaries <preset>   or   lldv set hdr_infoframe on|off   or   lldv set web enabled[:port]" ;;
+        vsvdb_mode | vsvdb-mode)
+            _vm=$(echo "$2" | tr 'A-Z' 'a-z')
+            case "$_vm" in
+                append)
+                    set_key VSVDB_MODE append
+                    echo "VSVDB_MODE=append (only add a block when the display reports no Dolby Vision)"
+                    ;;
+                replace)
+                    set_key VSVDB_MODE replace
+                    echo "VSVDB_MODE=replace (overwrite the display's own 12-byte Dolby VSVDB in place)"
+                    ;;
+                *) die "usage: lldv set vsvdb_mode append|replace" ;;
+            esac
+            after_change
+            ;;
+        *) die "usage: lldv set maxlum <cd/m2>|0   or   lldv set primaries <preset>   or   lldv set hdr_infoframe on|off   or   lldv set vsvdb_mode append|replace   or   lldv set web enabled[:port]" ;;
     esac
 }
 
@@ -250,7 +269,8 @@ cmd_reset() {
             _clear_hdr_if=1
             echo "HDR_INFOFRAME override removed"
             ;;
-        *) die "usage: lldv reset [maxlum|primaries|hdr_infoframe]" ;;
+        vsvdb_mode | vsvdb-mode) drop_key VSVDB_MODE; echo "VSVDB_MODE override removed" ;;
+        *) die "usage: lldv reset [maxlum|primaries|hdr_infoframe|vsvdb_mode]" ;;
     esac
     if [ "$_clear_hdr_if" = "1" ] && ! watcher_running && [ -f "$HDR_IF_FILE" ]; then
         [ -e "$CONFIG_NODE" ] && echo sdr > "$CONFIG_NODE"
